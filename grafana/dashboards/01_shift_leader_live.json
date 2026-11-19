@@ -1,0 +1,603 @@
+{
+  "uid": "plant-a-live",
+  "title": "1 \u00b7 Shift leader \u2013 live plant status",
+  "description": "What is running, what is stopped and why, right now.",
+  "tags": [
+    "Plant_A"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "10s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Assemblies produced today (since 00:00 UTC)",
+      "description": "Sum of reset-safe counter deltas.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(delta) FILTER (WHERE machine = 'AssemblyLine_1'), 0) AS \"Line 1 \u00b7 LH frame\",\n       COALESCE(SUM(delta) FILTER (WHERE machine = 'AssemblyLine_2'), 0) AS \"Line 2 \u00b7 RH frame\",\n       COALESCE(SUM(delta) FILTER (WHERE machine = 'AssemblyLine_3'), 0) AS \"Line 3 \u00b7 door panel\"\nFROM counter_sample\nWHERE metric = 'Production.PartCounter' AND ts >= date_trunc('day', now())"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Plant power now",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatt",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT value AS \"Active power\" FROM telemetry\nWHERE machine = 'PowerMonitor' AND metric = 'Power.Active_kW' ORDER BY ts DESC LIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Machines in FAULT",
+      "description": "",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*) AS \"in fault\" FROM current_condition WHERE condition = 'FAULT'"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Oldest data (worst machine)",
+      "description": "Green < 30 s. If this turns red, a server or the pipeline is down: see the Data Quality dashboard.",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT MAX(seconds_ago) AS \"seconds since last value\" FROM dq_freshness"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "state-timeline",
+      "title": "Machine condition (derived: why is a machine not producing?)",
+      "description": "PRODUCING green \u00b7 SETUP blue (heating, tool change) \u00b7 IDLE yellow \u00b7 STARVED orange (waiting for material = upstream problem) \u00b7 BLOCKED purple (output full = downstream problem) \u00b7 FAULT red \u00b7 NO DATA grey.",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 11
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NO_DATA",
+                  "color": "#8e8e8e",
+                  "index": 0
+                },
+                "1": {
+                  "text": "PRODUCING",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "SETUP",
+                  "color": "blue",
+                  "index": 2
+                },
+                "3": {
+                  "text": "IDLE",
+                  "color": "yellow",
+                  "index": 3
+                },
+                "4": {
+                  "text": "STARVED",
+                  "color": "orange",
+                  "index": 4
+                },
+                "5": {
+                  "text": "BLOCKED",
+                  "color": "purple",
+                  "index": 5
+                },
+                "6": {
+                  "text": "FAULT",
+                  "color": "red",
+                  "index": 6
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.85,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS time, machine AS metric, value_num AS value\nFROM state_event\nWHERE class = 'derived' AND metric = 'Condition' AND $__timeFilter(ts)\nORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Current condition per machine",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 11
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "NO_DATA": {
+                  "text": "NO_DATA",
+                  "color": "#8e8e8e",
+                  "index": 0
+                },
+                "PRODUCING": {
+                  "text": "PRODUCING",
+                  "color": "green",
+                  "index": 1
+                },
+                "SETUP": {
+                  "text": "SETUP",
+                  "color": "blue",
+                  "index": 2
+                },
+                "IDLE": {
+                  "text": "IDLE",
+                  "color": "yellow",
+                  "index": 3
+                },
+                "STARVED": {
+                  "text": "STARVED",
+                  "color": "orange",
+                  "index": 4
+                },
+                "BLOCKED": {
+                  "text": "BLOCKED",
+                  "color": "purple",
+                  "index": 5
+                },
+                "FAULT": {
+                  "text": "FAULT",
+                  "color": "red",
+                  "index": 6
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Condition"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH ev AS (\n  SELECT machine, value_text, ts,\n         LAG(value_text) OVER (PARTITION BY machine ORDER BY ts) AS prev\n  FROM state_event\n  WHERE class = 'derived' AND metric = 'Condition' AND ts > now() - INTERVAL '1 day'),\nsince AS (\n  SELECT DISTINCT ON (machine) machine, ts FROM ev\n  WHERE prev IS DISTINCT FROM value_text ORDER BY machine, ts DESC)\nSELECT c.machine AS \"Machine\", c.condition AS \"Condition\",\n       ROUND(EXTRACT(EPOCH FROM now() - s.ts) / 60) AS \"Minutes in condition\",\n       c.order_no AS \"Order\", c.article AS \"Article\"\nFROM current_condition c LEFT JOIN since s USING (machine)\nORDER BY c.machine"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Active alarms",
+      "description": "LongFault = in FAULT > 3 min (call maintenance). DataOffline = no OPC-UA data > 2 min.",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", alarm AS \"Alarm\", ts AS \"Raised at\" FROM active_alarms ORDER BY ts DESC"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Faults in the selected time range",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"Time\", machine AS \"Machine\", value_text AS \"Fault message\", order_no AS \"Order\"\nFROM state_event\nWHERE metric = 'Status.FaultMessage' AND COALESCE(value_text, '') <> '' AND $__timeFilter(ts)\nORDER BY ts DESC LIMIT 100"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Line-side input buffers of the assembly lines",
+      "description": "Material waiting in front of each line (units).",
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket('1 minute', ts) AS time,\n       replace(replace(metric, 'Stations.', ''), '.Input.', ' \u00b7 ') AS metric, AVG(value) AS value\nFROM telemetry\nWHERE machine = 'MaterialFlow_Controller' AND metric ~ '^Stations\\.AssemblyLine_\\d\\.Input\\.'\n  AND $__timeFilter(ts)\nGROUP BY 1, 2 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Assemblies per hour",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "barAlignment": -1
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT bucket AS time, machine AS metric, SUM(produced) AS value\nFROM counter_1h\nWHERE metric = 'Production.PartCounter' AND machine LIKE 'AssemblyLine_%' AND $__timeFilter(bucket)\nGROUP BY 1, 2 ORDER BY 1"
+        }
+      ]
+    }
+  ]
+}

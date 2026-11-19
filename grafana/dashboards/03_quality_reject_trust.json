@@ -1,0 +1,471 @@
+{
+  "uid": "plant-a-quality",
+  "title": "3 \u00b7 Quality \u2013 can we trust the reject numbers?",
+  "description": "Every source of produced / inspected / rejected / scrapped quantities side by side.",
+  "tags": [
+    "Plant_A"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Rejects are counted in **four places**: the machine's own RejectCounter, the MES (MaterialFlow `Scrapped`), the QC station (`TotalFailed`) and plant-wide scrap (`Shipping.ScrapTotal`). QC only inspects a **sample** of the assemblies, so its fail rate is an estimate, not a count."
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Reconciliation (selected time range)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT step AS \"Step\", source AS \"Source\", quantity AS \"Quantity\"\nFROM reject_reconciliation($__timeFrom()::timestamptz, $__timeTo()::timestamptz) ORDER BY sort"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Inspection coverage (inspected \u00f7 produced)",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH r AS (SELECT * FROM reject_reconciliation($__timeFrom()::timestamptz, $__timeTo()::timestamptz))\nSELECT 100 * (SELECT quantity FROM r WHERE sort = 5) / NULLIF((SELECT quantity FROM r WHERE sort = 1), 0)\n       AS \"coverage\""
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "QC fail rate (of inspected)",
+      "description": "Documentation claims 2.2 %.",
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH r AS (SELECT * FROM reject_reconciliation($__timeFrom()::timestamptz, $__timeTo()::timestamptz))\nSELECT 100 * (SELECT quantity FROM r WHERE sort = 7) / NULLIF((SELECT quantity FROM r WHERE sort = 5), 0)\n       AS \"fail rate\""
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Line reject rate (machines' own counter)",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH r AS (SELECT * FROM reject_reconciliation($__timeFrom()::timestamptz, $__timeTo()::timestamptz))\nSELECT 100 * (SELECT quantity FROM r WHERE sort = 3) / NULLIF((SELECT quantity FROM r WHERE sort = 1), 0)\n       AS \"line rejects\""
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Estimated scrap not caught (uninspected \u00d7 QC fail rate)",
+      "description": "Uninspected assemblies are shipped. If they fail at the same rate as the inspected sample, this many bad parts left the plant.",
+      "gridPos": {
+        "x": 18,
+        "y": 8,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH r AS (SELECT * FROM reject_reconciliation($__timeFrom()::timestamptz, $__timeTo()::timestamptz))\nSELECT ((SELECT quantity FROM r WHERE sort = 1) - (SELECT quantity FROM r WHERE sort = 5))\n       * (SELECT quantity FROM r WHERE sort = 7) / NULLIF((SELECT quantity FROM r WHERE sort = 5), 0)\n       AS \"assemblies\""
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Does each machine count the same as the MES?",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", machine_count AS \"Machine counter\", mes_count AS \"MES (MaterialFlow)\",\n       difference AS \"Difference\", machine_rejects AS \"Machine rejects\",\n       mes_scrapped AS \"MES scrapped\", counter_resets AS \"Counter resets\"\nFROM counter_agreement($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "QC measurements \u2013 deviation from nominal (mm)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthmm",
+          "custom": {
+            "drawStyle": "points",
+            "pointSize": 4
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS time, split_part(metric, '.', 2) AS metric,\n       value - CASE split_part(metric, '.', 2) WHEN 'Length' THEN 150 WHEN 'Width' THEN 80\n                    WHEN 'Height' THEN 30 WHEN 'BoreDia' THEN 12 ELSE 0 END AS value\nFROM telemetry\nWHERE machine = 'QualityStation' AND metric LIKE 'Measurements.%.Value_mm' AND $__timeFilter(ts)\nORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Measurement statistics (frozen / implausible values?)",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 4
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT measurement AS \"Measurement\", samples AS \"Samples\", distinct_values AS \"Distinct values\",\n       mean AS \"Mean\", stddev AS \"Std dev\", pct_identical_to_previous AS \"% same as previous\"\nFROM dq_qc_measurements($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "barchart",
+      "title": "Defect types logged by QC",
+      "description": "Counted from changes of LastDefectType. Two identical defects in a row produce no change, so this undercounts. Compare with TotalFailed in the reconciliation.",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "xField": "defect",
+        "orientation": "horizontal",
+        "showValue": "auto",
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT value_text AS defect, COUNT(*) AS \"logged\"\nFROM state_event\nWHERE machine = 'QualityStation' AND metric = 'Results.LastDefectType'\n  AND COALESCE(value_text, '') <> '' AND $__timeFilter(ts)\nGROUP BY 1 ORDER BY 2 DESC"
+        }
+      ]
+    }
+  ]
+}

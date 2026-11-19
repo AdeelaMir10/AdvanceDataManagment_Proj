@@ -1,0 +1,344 @@
+{
+  "uid": "plant-a-dq",
+  "title": "5 \u00b7 Data quality & pipeline health",
+  "description": "Can the numbers on the other dashboards be trusted right now?",
+  "tags": [
+    "Plant_A"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Freshness per machine",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seconds ago"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 30
+                    },
+                    {
+                      "color": "red",
+                      "value": 120
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", machine_type AS \"Type\", connection AS \"OPC-UA connection\",\n       last_seen AS \"Last value\", seconds_ago AS \"Seconds ago\"\nFROM dq_freshness ORDER BY seconds_ago DESC NULLS FIRST"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Rows ingested per minute (gaps = data lost)",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket('1 minute', ts) AS time, 'telemetry' AS metric, COUNT(*)::float8 AS value\nFROM telemetry WHERE $__timeFilter(ts) GROUP BY 1\nUNION ALL\nSELECT time_bucket('1 minute', ts), 'state events', COUNT(*) FROM state_event WHERE $__timeFilter(ts) GROUP BY 1\nUNION ALL\nSELECT time_bucket('1 minute', ts), 'counters', COUNT(*) FROM counter_sample WHERE $__timeFilter(ts) GROUP BY 1\nORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Counter resets detected (restart of a machine or the simulation)",
+      "description": "A reset is a step backwards or a jump > 1000. The delta of that sample is set to 0, so daily totals are not distorted.",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT ts AS \"Time\", machine AS \"Machine\", metric AS \"Counter\", new_value AS \"Restarted at value\"\nFROM dq_counter_resets($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Documentation vs data",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", documented_pph AS \"Documented parts/h\", observed_pph AS \"Observed parts/h\",\n       deviation_pct AS \"Deviation %\", ideal_cycle_s AS \"Documented cycle s\",\n       observed_cycle_s AS \"Observed s per part while producing\"\nFROM dq_docs_vs_data($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Machine-reported OEE (raw) \u2013 note the ramp after every restart",
+      "description": "If the reported OEE starts near 0 after a restart and climbs slowly, it is a running average since start-up, not a per-shift KPI.",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket('1 minute', ts) AS time, machine AS metric, AVG(value) AS value\nFROM telemetry\nWHERE metric = 'Production.OEE_pct' AND $__timeFilter(ts)\nGROUP BY 1, 2 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Energy counters: machine 'Today' vs our reset-safe sum",
+      "description": "Today_kWh should only reset at midnight. Drops at other times = the meter's own 'today' counter is not trustworthy.",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket('1 minute', ts) AS time, 'Energy.Today_kWh (machine)' AS metric, AVG(value) AS value\nFROM telemetry WHERE machine = 'PowerMonitor' AND metric = 'Energy.Today_kWh' AND $__timeFilter(ts)\nGROUP BY 1\nORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "barchart",
+      "title": "Hours without data per machine (selected range)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "machine",
+        "orientation": "horizontal",
+        "showValue": "auto",
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine, no_data_h AS \"hours without data\" FROM oee($__timeFrom()::timestamptz, $__timeTo()::timestamptz) ORDER BY no_data_h DESC"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "OPC-UA values with bad quality status",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", metric AS \"Metric\", quality AS \"Status\", COUNT(*) AS \"Samples\"\nFROM (SELECT machine, metric, quality FROM telemetry WHERE quality <> 'Good' AND $__timeFilter(ts)\n      UNION ALL\n      SELECT machine, metric, quality FROM state_event WHERE quality <> 'Good' AND $__timeFilter(ts)) q\nGROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 50"
+        }
+      ]
+    }
+  ]
+}

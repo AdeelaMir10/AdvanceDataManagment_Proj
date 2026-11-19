@@ -1,0 +1,135 @@
+# =====================================================================
+#  Plant_A asset catalog  (architecture layer 1: Asset Management)
+#
+#  This one file decides WHICH machines we connect and WHICH nodes we keep.
+#  Adding a new machine = add one line under "servers". No code changes.
+# =====================================================================
+
+plant: Plant_A
+uns_root: uns-v1
+
+opcua:
+  host: machine-simulation        # docker service name of the simulation
+  fast_publish_ms: 500            # states, counters, context: every change
+  slow_publish_ms: 10000          # analog telemetry: latest value every 10 s
+  reconnect_max_s: 30             # exponential backoff 1,2,4..30 s
+
+# segment / line come from FACTORY_PROCESS.md. Machines that publish their own
+# MasterData are cross-checked against these values by the gateway.
+servers:
+  - {name: AssemblyLine_1,          port: 4840, type: assembly_line,     segment: Body_Assembly,       line: Line_1}
+  - {name: AssemblyLine_2,          port: 4841, type: assembly_line,     segment: Body_Assembly,       line: Line_2}
+  - {name: AssemblyLine_3,          port: 4842, type: assembly_line,     segment: Body_Assembly,       line: Line_3}
+  - {name: Robot_1_Welding,         port: 4843, type: robot,             segment: Welding_Cell,        line: Line_1}
+  - {name: Robot_2_PickPlace,       port: 4844, type: robot,             segment: Assembly_Cell,       line: Line_2}
+  - {name: CNC_Machine_1,           port: 4845, type: cnc,               segment: Machining_Center,    line: Machining_Cell_1}
+  - {name: CNC_Machine_2,           port: 4846, type: cnc,               segment: Machining_Center,    line: Machining_Cell_2}
+  - {name: QualityStation,          port: 4847, type: quality,           segment: Quality_Control,     line: QC_Cell_1}
+  - {name: AGV_Controller,          port: 4848, type: agv,               segment: Logistics,           line: Logistics_Floor}
+  - {name: HVAC_System,             port: 4849, type: hvac,              segment: Facilities,          line: Building_Management}
+  - {name: PowerMonitor,            port: 4850, type: power,             segment: Utilities,           line: Main_Distribution}
+  - {name: Warehouse_PLC,           port: 4851, type: warehouse,         segment: Warehouse,           line: Warehouse_1}
+  - {name: InjectionMolding_1,      port: 4852, type: injection_molding, segment: Plastics_Department, line: Plastics_Cell_1}
+  - {name: InjectionMolding_2,      port: 4853, type: injection_molding, segment: Plastics_Department, line: Plastics_Cell_2}
+  - {name: InjectionMolding_3,      port: 4854, type: injection_molding, segment: Plastics_Department, line: Plastics_Cell_3}
+  - {name: MaterialFlow_Controller, port: 4855, type: material_flow,     segment: Logistics,           line: Logistics_Floor}
+
+# Machine types for which the condition agent derives a production condition
+# (PRODUCING / SETUP / IDLE / STARVED / BLOCKED / FAULT / NO_DATA).
+production_types: [assembly_line, robot, cnc, quality, injection_molding]
+
+# ---------------------------------------------------------------------
+#  Node selection rules. Path is relative to Objects/2:<ServerName>/.
+#  First matching regex wins. class decides the UNS level + data product:
+#    context   -> master/order data           (fast, retained)
+#    state     -> discrete states & events    (fast, every change)
+#    counter   -> cumulative counters         (fast, delta computed later)
+#    telemetry -> analog process values       (slow = 10 s, or fast if marked)
+#    skip      -> not collected (see README for why)
+# ---------------------------------------------------------------------
+rules:
+  # --- not collected: high-rate kinematics and per-shelf detail -------
+  - {match: '^TCP_Position/',                         class: skip}
+  - {match: '^Joints/J\d/Angle_deg$',                 class: skip}
+  - {match: '^Axes/',                                 class: skip}
+  - {match: '^Inventory/Aisle_\d+/Shelves/',          class: skip}
+  - {match: '^Status/(Payload_kg|Reach_mm|RobotType|SpeedOverride_pct)$', class: skip}
+  - {match: '^Feed/',                                 class: skip}
+  - {match: '^Barrel/(ScrewPosition_mm|ScrewRPM)$',   class: skip}
+  - {match: '^Clamp/(ClampPosition_pct|EjectorActive|MoldClosed)$', class: skip}
+  - {match: '^Injection/(InjectionSpeed_mmps|HoldingPressure_bar)$', class: skip}
+  - {match: '^Zones/[^/]+/(Description|FanSpeed_rpm|ValvePosition_pct)$', class: skip}
+  - {match: '^AGV_\d+/(Heading_deg)$',                class: skip}
+
+  # --- context: who / what / which order ------------------------------
+  - {match: '^MasterData/',                           class: context}
+  - {match: '^OrderData/',                            class: context}
+  - {match: '^Status/(Material|ProgramName)$',        class: context}
+  - {match: '^Barrel/[^/]+/Setpoint_C$',              class: context}
+  - {match: '^Zones/[^/]+/Setpoint_C$',               class: context}
+  - {match: '^Inventory/Aisle_\d+/MaterialType$',     class: context}
+
+  # --- counters: cumulative, can reset ---------------------------------
+  - {match: '^Production/(PartCounter|RejectCounter)$',            class: counter}
+  - {match: '^Status/(CycleCount|PartsCompleted)$',                class: counter}
+  - {match: '^Results/(TotalInspected|TotalFailed)$',              class: counter}
+  - {match: '^Fleet/(TotalTrips|FaultCount)$',                     class: counter}
+  - {match: '^AGV_\d+/TripsCompleted$',                            class: counter}
+  - {match: '^Energy/Total_kWh$',                                  class: counter}
+  - {match: '^Stations/[^/]+/(CyclesCompleted|Scrapped)$',         class: counter}
+  - {match: '^Orders/CompletedTotal$',                             class: counter}
+  - {match: '^Receiving/ReceivedUnits$',                           class: counter}
+  - {match: '^Shipping/(ShippedTotal|ScrapTotal)$',                class: counter}
+  - {match: '^Docks/[^/]+/(ItemsReceived|ItemsShipped)$',          class: counter}
+  - {match: '^PickingStations/[^/]+/(PicksCompleted|PickErrors)$', class: counter}
+  - {match: '^Compressor/Runtime_h$',                              class: counter}
+
+  # --- states & events: every change matters --------------------------
+  - {match: '^Status/(State|StateName|FaultActive|FaultCode|FaultMessage|MachineRunning|DoorOpen|OperationPhase|CameraOK|CMM_Active)$', class: state}
+  - {match: '^MaterialFlow/',                                      class: state}
+  - {match: '^Results/(LastResult_Pass|LastDefectType)$',          class: state}
+  - {match: '^Measurements/[^/]+/InTolerance$',                    class: state}
+  - {match: '^Stations/Station_\d+/Status$',                       class: state}
+  - {match: '^Stations/[^/]+/(Starved|Blocked)$',                  class: state}
+  - {match: '^AGV_\d+/(Status|FaultCode|FaultMessage|Task|OrderId|TargetWaypoint|Cargo)$', class: state}
+  - {match: '^Mains/(ShiftStatus|FaultCode|FaultMessage)$',        class: state}
+  - {match: '^Compressor/(Running|Fault)$',                        class: state}
+  - {match: '^AirHandling/(FaultCode|FaultMessage)$',              class: state}
+  - {match: '^Conveyors/[^/]+/(State|FaultActive)$',               class: state}
+  - {match: '^Docks/[^/]+/DockActive$',                            class: state}
+  - {match: '^Receiving/Unloading$|^Shipping/Loading$',            class: state}
+  - {match: '^Inventory/Aisle_\d+/LowStockAlarm$',                 class: state}
+  - {match: '^Zones/[^/]+/(HeatingActive|CoolingActive)$',         class: state}
+  - {match: '^Conveyor/ConveyorRunning$|^Spindle/Running$|^Coolant/On$|^Hydraulics/PumpRunning$', class: state}
+
+  # --- QC measurements change once per inspected part -> keep every one
+  - {match: '^Measurements/[^/]+/Value_mm$',                       class: telemetry, fast: true}
+
+  # --- everything else numeric that we want as 10-second telemetry ---
+  - {match: '^Production/',                                        class: telemetry}
+  - {match: '^Results/',                                           class: telemetry}
+  - {match: '^Stations/Station_\d+/MotorTemp_C$',                  class: telemetry}
+  - {match: '^Joints/J\d/(ServoTemp_C|Current_A)$',                class: telemetry}
+  - {match: '^Spindle/', class: telemetry}
+  - {match: '^Tooling/', class: telemetry}
+  - {match: '^Coolant/', class: telemetry}
+  - {match: '^Barrel/',  class: telemetry}
+  - {match: '^Injection/', class: telemetry}
+  - {match: '^Mold/',    class: telemetry}
+  - {match: '^Hydraulics/', class: telemetry}
+  - {match: '^Clamp/',   class: telemetry}
+  - {match: '^Conveyor/', class: telemetry}
+  - {match: '^(Power|Voltage|Current|Mains|Energy)/', class: telemetry}
+  - {match: '^(Outdoor|Compressor|AirHandling|Zones)/', class: telemetry}
+  - {match: '^AGV_\d+/',  class: telemetry}
+  - {match: '^Fleet/',    class: telemetry}
+  - {match: '^Orders/',   class: telemetry}
+  - {match: '^WarehouseStock/', class: telemetry}
+  - {match: '^Stations/[^/]+/(Input|Output)/', class: telemetry}
+  - {match: '^Shipping/StagingQty$|^Receiving/TrucksEnRoute$', class: telemetry}
+  - {match: '^Inventory/Aisle_\d+/(AvgFill_pct|FilledShelves)$', class: telemetry}
+  - {match: '^(StagingArea|Environment)/', class: telemetry}
+  - {match: '^Conveyors/[^/]+/(Speed_mpm|ItemsPerHour)$', class: telemetry}
+  - {match: '^PickingStations/[^/]+/(State|PickRate_pph)$', class: telemetry}
+
+  - {match: '.*', class: skip}

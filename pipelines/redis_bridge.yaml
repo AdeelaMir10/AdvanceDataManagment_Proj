@@ -1,0 +1,29 @@
+# Cache layer (architecture layer 4): a 1:1 copy of the latest UNS values.
+# Every machine gets one Redis hash  machine:<MachineName>  with one field per
+# metric, e.g.  HGET machine:AssemblyLine_1 OrderData.order_number
+# The hydrator reads order + article from here to give events their context.
+input:
+  mqtt:
+    urls:
+      - mqtt://mqtt-broker:1883
+    client_id: plant-a-redis-bridge
+    topics:
+      - uns-v1/Plant_A/#
+    qos: 0
+
+pipeline:
+  processors:
+    - mapping: |
+        let parts = metadata("mqtt_topic").split("/")
+        meta hash_name = "machine:" + $parts.index(4)
+        root = if $parts.length() != 7 || this.value == null {
+          deleted()
+        } else {
+          { $parts.index(6): this.value.string() }
+        }
+
+output:
+  redis_hash:
+    url: redis://redis:6379
+    key: ${! metadata("hash_name") }
+    walk_json_object: true

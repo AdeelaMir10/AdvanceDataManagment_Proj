@@ -1,0 +1,58 @@
+# Persistence (event store -> TimescaleDB). One consumer group reads the three
+# data products and routes each to its own hypertable. Because Redpanda keeps
+# the messages, the database can be down for a while without losing data:
+# the consumer group simply continues from its last committed offset.
+input:
+  redpanda:
+    seed_brokers:
+      - redpanda-0:9092
+    topics:
+      - dp_state
+      - dp_counter
+      - dp_telemetry
+    consumer_group: timescale-sink
+    start_from_oldest: true
+
+output:
+  switch:
+    cases:
+      - check: metadata("kafka_topic") == "dp_state"
+        output:
+          sql_insert:
+            driver: postgres
+            dsn: postgres://pipeline:pipeline@timescaledb:5432/plant?sslmode=disable
+            table: state_event
+            columns: [ts, machine, segment, line, class, metric, value_text, value_num, quality, order_no, article]
+            args_mapping: |
+              root = [ this.ts, this.machine, this.segment, this.line, this.class, this.metric,
+                       this.value_text, this.value_num, this.quality, this.order_no, this.article ]
+            batching:
+              count: 200
+              period: 2s
+
+      - check: metadata("kafka_topic") == "dp_counter"
+        output:
+          sql_insert:
+            driver: postgres
+            dsn: postgres://pipeline:pipeline@timescaledb:5432/plant?sslmode=disable
+            table: counter_sample
+            columns: [ts, machine, segment, line, metric, value, delta, reset, quality, order_no, article]
+            args_mapping: |
+              root = [ this.ts, this.machine, this.segment, this.line, this.metric,
+                       this.value, this.delta, this.reset, this.quality, this.order_no, this.article ]
+            batching:
+              count: 200
+              period: 2s
+
+      - check: metadata("kafka_topic") == "dp_telemetry"
+        output:
+          sql_insert:
+            driver: postgres
+            dsn: postgres://pipeline:pipeline@timescaledb:5432/plant?sslmode=disable
+            table: telemetry
+            columns: [ts, machine, metric, value, quality]
+            args_mapping: |
+              root = [ this.ts, this.machine, this.metric, this.value, this.quality ]
+            batching:
+              count: 500
+              period: 5s

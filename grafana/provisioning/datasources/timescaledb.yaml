@@ -1,0 +1,15 @@
+apiVersion: 1
+datasources:
+  - name: TimescaleDB
+    uid: timescaledb
+    type: grafana-postgresql-datasource
+    url: timescaledb:5432
+    user: plant
+    secureJsonData:
+      password: plant
+    jsonData:
+      database: plant
+      sslmode: disable
+      timescaledb: true
+      postgresVersion: 1700
+    isDefault: true

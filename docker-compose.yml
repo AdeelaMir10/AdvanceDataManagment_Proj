@@ -1,0 +1,208 @@
+# =====================================================================
+#  Plant_A data platform - start everything with:   docker compose up -d
+#  (load the simulation image once before: docker load -i machine_simulation.docker)
+#
+#  UIs:  Grafana          http://localhost:3000   (admin / admin)
+#        Redpanda Console http://localhost:8080
+#        RedisInsight     http://localhost:5540
+#        TimescaleDB      localhost:5432  db=plant user=plant pw=plant
+# =====================================================================
+services:
+
+  # ---------- the plant (black box) ----------------------------------
+  machine-simulation:
+    image: machine_simulation:latest
+    container_name: machine_simulation
+    restart: unless-stopped
+    ports:
+      - "4840-4855:4840-4855"
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  # ---------- 2: connectivity  OPC-UA -> MQTT -------------------------
+  gateway:
+    build: ./agents
+    image: plant-a-agents:latest
+    command: python gateway.py
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mqtt-broker
+      OPCUA_HOST: machine-simulation
+      CATALOG_FILE: /config/plant.yaml
+    volumes:
+      - ./config:/config:ro
+    depends_on: [machine-simulation, mqtt-broker]
+
+  # ---------- 3: message broker / Unified Namespace -------------------
+  mqtt-broker:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    configs:
+      - source: mosquitto_conf
+        target: /mosquitto/config/mosquitto.conf
+    volumes:
+      - mosquitto_data:/mosquitto/data
+
+  # ---------- 8: process logic  (derived machine condition + alarms) -
+  condition-agent:
+    build: ./agents
+    image: plant-a-agents:latest
+    command: python condition_agent.py
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mqtt-broker
+      CATALOG_FILE: /config/plant.yaml
+    volumes:
+      - ./config:/config:ro
+    depends_on: [gateway, mqtt-broker]
+
+  # ---------- 4: cache -----------------------------------------------
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  redis-bridge:
+    image: docker.redpanda.com/redpandadata/connect:latest
+    command: run /pipelines/redis_bridge.yaml
+    restart: unless-stopped
+    volumes:
+      - ./pipelines:/pipelines:ro
+    depends_on: [mqtt-broker, redis]
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    restart: unless-stopped
+    environment:
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"
+      RI_ACCEPT_TERMS_AND_CONDITIONS: "true"
+    ports:
+      - "5540:5540"
+    depends_on: [redis]
+
+  # ---------- hydration: MQTT + Redis context -> data products --------
+  hydrator:
+    build: ./agents
+    image: plant-a-agents:latest
+    command: python hydrator.py
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: mqtt-broker
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BOOTSTRAP: redpanda-0:9092
+      CATALOG_FILE: /config/plant.yaml
+    volumes:
+      - ./config:/config:ro
+    depends_on: [gateway, mqtt-broker, redis, redpanda-0]
+
+  # ---------- 5: event store ------------------------------------------
+  redpanda-0:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.2.3
+    container_name: redpanda-0
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda-0:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://redpanda-0:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr redpanda-0:33145
+      - --advertise-rpc-addr redpanda-0:33145
+      - --mode dev-container
+      - --smp 1
+      - --memory 1G
+      - --default-log-level=warn
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    ports:
+      - "18081:18081"
+      - "18082:18082"
+      - "19092:19092"
+      - "19644:9644"
+
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v3.12.0
+    container_name: redpanda-console
+    restart: unless-stopped
+    entrypoint: /bin/sh
+    command: -c 'echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console'
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda-0:9092"]
+        schemaRegistry:
+          enabled: true
+          urls: ["http://redpanda-0:8081"]
+        redpanda:
+          adminApi:
+            enabled: true
+            urls: ["http://redpanda-0:9644"]
+    ports:
+      - "8080:8080"
+    depends_on: [redpanda-0]
+
+  # ---------- 6: persistence ------------------------------------------
+  timescaledb:
+    image: timescale/timescaledb:latest-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: plant
+      POSTGRES_PASSWORD: plant
+      POSTGRES_DB: plant
+    ports:
+      - "5432:5432"
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+      # mounted as single files so the image's own timescale init scripts stay in place
+      - ./db/init/01_schema.sql:/docker-entrypoint-initdb.d/101_schema.sql:ro
+      - ./db/init/02_analytics.sql:/docker-entrypoint-initdb.d/102_analytics.sql:ro
+      - ./tools:/tools:ro
+
+  timescale-sink:
+    image: docker.redpanda.com/redpandadata/connect:latest
+    command: run /pipelines/timescale_sink.yaml
+    restart: unless-stopped
+    volumes:
+      - ./pipelines:/pipelines:ro
+    depends_on: [redpanda-0, timescaledb]
+
+  # ---------- 7: applications -----------------------------------------
+  grafana:
+    image: grafana/grafana:latest
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/01_shift_leader_live.json
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on: [timescaledb]
+
+volumes:
+  redpanda: null
+  timescaledb_data: null
+  grafana_data: null
+  mosquitto_data: null
+
+configs:
+  mosquitto_conf:
+    content: |
+      listener 1883
+      allow_anonymous true
+      persistence true
+      persistence_location /mosquitto/data/
+      max_queued_messages 100000
+      log_type error
+      log_type warning

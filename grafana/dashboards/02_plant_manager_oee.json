@@ -1,0 +1,425 @@
+{
+  "uid": "plant-a-performance",
+  "title": "2 \u00b7 Plant manager \u2013 OEE & bottleneck",
+  "description": "Real OEE recalculated from raw signals, compared with the OEE the machines report.",
+  "tags": [
+    "Plant_A"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**How to read this.** *Availability* = time PRODUCING \u00f7 observed time (hours without data are excluded). *Performance* = parts \u00d7 documented ideal cycle \u00f7 time producing (empty when the documentation gives no fixed cycle). *Quality* = (parts \u2212 own rejects) \u00f7 parts. **STARVED** = waiting for material \u2192 the problem is *upstream*. **BLOCKED** = output buffer full \u2192 the problem is *downstream*."
+      }
+    },
+    {
+      "id": 2,
+      "type": "barchart",
+      "title": "Recalculated OEE vs OEE reported by the machine",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "OEE recalculated"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "OEE reported by machine"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "machine",
+        "orientation": "horizontal",
+        "showValue": "auto",
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine, ROUND((100 * oee)::numeric, 1) AS \"OEE recalculated\",\n       ROUND((100 * reported_oee)::numeric, 1) AS \"OEE reported by machine\"\nFROM oee($__timeFrom()::timestamptz, $__timeTo()::timestamptz) WHERE oee IS NOT NULL OR reported_oee IS NOT NULL ORDER BY machine"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "barchart",
+      "title": "Where does the time go? (share of observed time)",
+      "description": "Sorted: the machine with the least producing time is at the top.",
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Producing"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Setup"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Idle"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Starved"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Blocked"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fault"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "machine",
+        "orientation": "horizontal",
+        "stacking": "normal",
+        "showValue": "never",
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine, producing_pct AS \"Producing\", setup_pct AS \"Setup\", idle_pct AS \"Idle\",\n       starved_pct AS \"Starved\", blocked_pct AS \"Blocked\", fault_pct AS \"Fault\"\nFROM oee($__timeFrom()::timestamptz, $__timeTo()::timestamptz) ORDER BY producing_pct"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "OEE breakdown per machine",
+      "description": "Purple = above 100 %: the machine is faster than its documented ideal cycle, so the documentation (or the machine's counter) is wrong.",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Availability|Performance|Quality|OEE.*"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0.6
+                    },
+                    {
+                      "color": "green",
+                      "value": 0.85
+                    },
+                    {
+                      "color": "purple",
+                      "value": 1.01
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", line AS \"Line\",\n       availability AS \"Availability\", performance AS \"Performance\", quality AS \"Quality\",\n       oee AS \"OEE (recalc.)\", reported_oee AS \"OEE (machine)\",\n       parts AS \"Parts\", parts_per_h AS \"Parts/h observed\", documented_pph AS \"Parts/h documented\",\n       planned_h AS \"Observed h\", no_data_h AS \"No-data h\"\nFROM oee($__timeFrom()::timestamptz, $__timeTo()::timestamptz) ORDER BY machine"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "OEE per hour \u2013 assembly lines (solid = recalculated, dashed = machine)",
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* machine"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT hour AS time, machine || ' recalculated' AS metric, 100 * oee AS value\nFROM oee_hourly($__timeFrom()::timestamptz, $__timeTo()::timestamptz) WHERE machine LIKE 'AssemblyLine_%'\nUNION ALL\nSELECT hour, machine || ' machine', 100 * reported_oee\nFROM oee_hourly($__timeFrom()::timestamptz, $__timeTo()::timestamptz) WHERE machine LIKE 'AssemblyLine_%'\nORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Maintenance: faults, MTTR, MTBF",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT machine AS \"Machine\", faults AS \"Faults\", fault_min AS \"Fault minutes\",\n       mttr_min AS \"MTTR (min)\", mtbf_h AS \"MTBF (producing h)\", last_fault_message AS \"Last fault\"\nFROM fault_stats($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
+        }
+      ]
+    }
+  ]
+}
