@@ -1,6 +1,7 @@
 # Plant_A Data Platform
 
 **Adeela Shaheen Mir** · Advanced Data Management · FHV, winter semester 2026
+**Repository:** https://github.com/AdeelaMir10/AdvanceDataManagment_Proj
 
 From 16 OPC-UA machine servers to dashboards that answer the plant manager's questions.
 Built on the architecture from the lecture: **OPC-UA → MQTT (Unified Namespace) → Redis →
