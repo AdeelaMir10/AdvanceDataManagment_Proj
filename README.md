@@ -1,8 +1,28 @@
 # Plant_A Data Platform
 
+**Adeela Shaheen Mir** · Advanced Data Management · FHV, winter semester 2026
+
 From 16 OPC-UA machine servers to dashboards that answer the plant manager's questions.
 Built on the architecture from the lecture: **OPC-UA → MQTT (Unified Namespace) → Redis →
 Redpanda → TimescaleDB → Grafana**.
+
+## In short
+
+Plant_A has 16 machines that publish their data over OPC-UA, but nobody used it. This project
+**collects** 641 of the 849 available values, **adds context** (which order and article was running),
+**checks** the data for resets, gaps and stale values, **stores** it in TimescaleDB, and **shows** it on
+**6 Grafana dashboards** for four roles: shift leader, plant manager, quality team and IT.
+
+**Answers to the plant manager's questions** (34.6 h of data, 18 Nov – 1 Dec 2026; details in
+[docs/FINDINGS.md](docs/FINDINGS.md)):
+
+| Question | Answer | Dashboard |
+|---|---|---|
+| Which line is really our bottleneck, and why? | **Line 2**: 41.3 parts/h (target 44), most faults (107), never starved or blocked, so it is limited by its own faults | 2 |
+| How much energy does one body frame cost? | About **2.8 kWh per assembly** on average, but energy follows the shift timetable, not production. One plant meter cannot give a per-frame cost; that needs sub-meters | 4 |
+| Why does a press stand still when nothing is broken? | It is in **setup** (mould change) or **idle** (no job), 4–7 % of the time. Never blocked, although the docs say IMM_1 is blocked 23 % | 2 |
+| Are the AGVs a fleet of four because we need four? | Probably not: on average **2.0 of 4** are busy and orders almost never wait. Test with 3 | 6 |
+| Can I trust the reject numbers the machines report? | **No.** Lines and QC match the MES, but CNCs report 0 and the presses far too few. Overall the machines report **35 %** of the scrap (286 of 808) | 3 |
 
 ---
 
@@ -13,9 +33,10 @@ Redpanda → TimescaleDB → Grafana**.
    cd <your lecture folder>      # e.g. adm_07_10_2026
    docker compose down
    ```
-2. **Load the simulation image** (only once; skip if `docker image ls machine_simulation` already lists it):
+2. **Load the simulation image** provided with the case study (only once; skip if
+   `docker image ls machine_simulation` already lists it):
    ```powershell
-   docker load -i machine_simulation.docker
+   docker load -i machine_simulationdocker.sec
    ```
 3. **Start everything** from this folder:
    ```powershell
@@ -69,7 +90,7 @@ The eight layers of the information-system architecture from Session 01, and wha
                                    │
                         [6 Persistence] TimescaleDB: hypertables + continuous aggregates
                                    │
-                        [7 Applications] Grafana: 5 provisioned dashboards
+                        [7 Applications] Grafana: 6 provisioned dashboards
 ```
 
 | Service | Technology | Why |
@@ -82,7 +103,7 @@ The eight layers of the information-system architecture from Session 01, and wha
 | `redpanda-0` | Redpanda | Event store. Decouples ingestion from the database: if the DB is down, nothing is lost |
 | `timescale-sink` | Redpanda Connect | Consumer group → `sql_insert` into three hypertables, as in Session 06 |
 | `timescaledb` | TimescaleDB (PG 17) | Time series + events + master data in one SQL database |
-| `grafana` | Grafana | Dashboards provisioned from files, so they come up identically on every machine |
+| `grafana` | Grafana | 6 dashboards provisioned from files, so they come up identically on every machine |
 
 **Why Python for the hydrator instead of a Redpanda Connect mapping?** The counter logic (keep the
 previous value, detect resets, re-baseline after a reconnect) is the most error-prone part of the
@@ -106,10 +127,10 @@ break the pipeline.
 | `counter` | PartCounter, RejectCounter, TotalInspected, Energy.Total_kWh | fast | Cumulative; deltas computed downstream |
 | `telemetry` | temperatures, pressures, power, buffers, battery | **slow (10 s)** | Trends, not individual values, are needed |
 | `telemetry` (fast) | QC measurements | fast | One value per inspected part; each one is a measurement |
-| **skipped** | robot joint angles, TCP position, CNC axes, 132 warehouse shelf fills, robot specs | – | They change every 0.5 s and answer none of our questions |
+| **skipped** | robot joint angles, TCP position, CNC axes, 132 warehouse shelf fills, robot specs | – | They change every 0.5 s and answer none of the plant's questions |
 
-**What if we took everything?** Kinematic values change on every 0.5 s update. Taking all 849 nodes
-at full rate gives tens of millions of rows per day, mostly robot positions. Our selection produces
+**What if I took everything?** Kinematic values change on every 0.5 s update. Taking all 849 nodes
+at full rate gives tens of millions of rows per day, mostly robot positions. My selection produces
 about **0.95 million rows/day** (measured: ~270k state events, ~100k counter samples, ~580k
 telemetry values).
 
@@ -157,13 +178,29 @@ changes, counters, QC measurements).
 `order_no` and `article` from Redis. A fault, a part or a reject is therefore always linked to
 machine, time and order.
 
+### Data products (Redpanda topics)
+
+The hydrator publishes three data products. Every message is JSON, keyed by machine, and carries
+the same base fields: `ts`, `machine`, `segment`, `line`, `metric`, `quality` (OPC-UA status).
+
+| Topic | Contains | Extra fields | Stored in |
+|---|---|---|---|
+| `dp_state` | discrete events: states, faults, starved/blocked, derived conditions, alarms, context | `class`, `value_text`, `value_num`, `order_no`, `article` | `state_event` |
+| `dp_counter` | cumulative counters (parts, rejects, energy, trips…) | `value`, **`delta`**, **`reset`**, `order_no`, `article` | `counter_sample` |
+| `dp_telemetry` | analog values (temperatures, pressures, power, buffers, battery, QC measurements) | `value` | `telemetry` |
+
+Consumers never have to handle counter resets or look up the order themselves: `delta` is already
+reset-safe, and every event and counter sample knows which order was running. The topics can be
+replayed (consumer group `timescale-sink`, `start_from_oldest`), so the database can be rebuilt
+from Redpanda.
+
 ---
 
-## 5. Data quality: what we check and how it is shown
+## 5. Data quality: what I check and how it is shown
 
 | Problem | Handling | Visible in |
 |---|---|---|
-| Counter resets (simulation restart re-seeds counters at random values, up **or** down) | Delta = 0 and `reset = true` on a backward step, a jump > 1000, or the first value after a reconnect | DQ dashboard: "Counter resets" |
+| Counter resets (simulation restart re-seeds counters at random values, up **or** down) | Delta = 0 and `reset = true` on a backward step, a jump > 20 for part/cycle/trip counters (> 300 for others), or the first value after a reconnect. `tools/cleanup_counters.sql` repairs older data | DQ dashboard: "Counter resets" |
 | Gaps | condition `NO_DATA`, 60 s heartbeat, 90 s maximum interval | DQ: "Rows ingested per minute", "Hours without data" |
 | Stale data | `dq_freshness` view (seconds since the last value per machine) | Live: "Oldest data"; DQ: "Freshness" |
 | Bad OPC quality | status code stored with every value | DQ: "Bad quality status" |
@@ -176,7 +213,7 @@ machine, time and order.
 ## 6. Data products and analytics
 
 **Machine condition** (condition-agent). A machine's own state does not say *why* it stands still,
-so we derive one condition per production machine. The first matching rule wins:
+so I derive one condition per production machine. The first matching rule wins:
 
 `NO_DATA` (server offline) → `FAULT` → `PRODUCING` (RUNNING, PROGRAM_RUNNING, INJECTING, INSPECTING, …)
 → `STARVED` (waiting for material = upstream problem) → `BLOCKED` (output full = downstream problem)
@@ -206,32 +243,134 @@ Run `tools/findings_report.sql` to print all of them over the full collected per
 
 ## 7. Dashboards
 
-| # | Dashboard | For | Refresh | Questions |
-|---|---|---|---|---|
-| 1 | Shift leader – live | shift leader on the floor | 10 s | What runs, what is stopped and why, faults now, output today, buffers |
-| 2 | Plant manager – OEE & bottleneck | plant manager | 5 min | Real vs reported OEE, where time goes, starved/blocked, MTTR/MTBF |
-| 3 | Quality – reject trust | quality / plant manager | 5 min | Do the four reject sources agree? How much is inspected? Measurement trends |
-| 4 | Energy | plant manager | 5 min | kWh per assembly, base load, by shift, HVAC share |
-| 5 | Data quality & pipeline health | us / IT / maintenance | 30 s | Is the data trustworthy right now? |
+Open Grafana at <http://localhost:3000> → **Dashboards → Plant_A**. Every dashboard has its question
+as its title, a short "how to read this" text at the top, and a description on each non-obvious
+panel (ⓘ icon).
 
-Colours are consistent across dashboards: green producing, blue setup, yellow idle, orange starved,
-purple blocked, red fault, grey no data. Every non-obvious panel has a description (ⓘ icon).
+**Colours are the same everywhere:** 🟩 green producing · 🟦 blue setup · 🟨 yellow idle ·
+🟧 orange starved (waiting for material) · 🟪 purple blocked (output full) · 🟥 red fault ·
+⬜ grey no data. Charts break their lines where data is missing (laptop off) instead of drawing fake
+lines across the gap.
 
-### Alerts (and how we avoid alarm fatigue)
+### 1 · Shift leader – live plant status
+**For:** the shift leader on the floor · **Refresh:** 10 s · **Best range:** last 6 h
+**Question:** What is running, what is stopped, and why?
+
+| Panel | What it shows |
+|---|---|
+| Assemblies produced today | Parts per line since 00:00 UTC (ignores the time range) |
+| Plant power now | Current kW: about 800 in the day shift, about 130 at night |
+| Machines in FAULT | How many machines are broken right now (red if > 0) |
+| Oldest data | Seconds since the slowest machine sent a value: green < 90 s, orange < 3 min, red = offline |
+| Machine condition | One coloured stripe per machine over time, from the condition agent |
+| Current condition per machine | Current condition, minutes in it, order and article |
+| Active alarms | `LongFault` and `DataOffline` (see Alerts below) |
+| Faults in the selected range | Every fault with the machine's own message, e.g. "Belt tension low" |
+| Clips / blanks waiting | Material buffers in front of each line; 0 means the line will starve |
+| Assemblies per hour | Output rhythm per line |
+
+### 2 · Plant manager – OEE & bottleneck
+**For:** the plant manager · **Refresh:** 5 min · **Best range:** last 7 days
+**Question:** How well do the machines really work, and which one limits the plant?
+
+| Panel | What it shows |
+|---|---|
+| Recalculated vs reported OEE | Blue = OEE recalculated from raw states and counters, grey = the machine's own value |
+| Where does the time go? | Share of time per condition, per machine (green, blue, yellow, orange, purple, red) |
+| OEE breakdown per machine | Availability, performance, quality, OEE, parts, parts/h vs documented |
+| OEE per hour | Hourly OEE of the lines (solid = recalculated, dashed = machine), hours with ≥ 30 min data only |
+| Maintenance | Faults, fault minutes, MTTR, MTBF and the last fault per machine |
+
+**In my data:** the presses report 99.9 % but are 82–86 %. No line is ever starved or blocked;
+Line 2 has the most faults and the lowest output, so it is the bottleneck. Presses that stop without
+a fault show blue (setup) or yellow (idle).
+
+### 3 · Quality – can we trust the reject numbers?
+**For:** quality team and plant manager · **Refresh:** 5 min · **Best range:** last 7 days
+**Question:** Do the machines report all their bad parts?
+
+| Panel | What it shows |
+|---|---|
+| Reconciliation | The same quantity from two sources (machine counter vs MES), side by side |
+| Inspection coverage | Share of assemblies the QC station inspects |
+| QC fail rate | Share of inspected assemblies that fail |
+| Line reject rate | The lines' own reject share |
+| Estimated scrap not caught | Uninspected assemblies × QC fail rate |
+| Does each machine count the same as the MES? | Per machine: count, MES count, difference, own rejects, MES scrapped, counter resets |
+| QC measurements | Deviation from the nominal size, in µm |
+| Measurement statistics | Samples, distinct values, std dev, % identical to previous (frozen-sensor check) |
+| Defect types | Defects logged by QC, by type |
+
+**In my data:** machine count − MES count = the machine's own rejects, so lines and QC are honest.
+But the CNCs report no rejects (the MES scrapped about 57 each) and IMM_1 reports 63 while the MES
+scrapped 400. QC inspects only 44 %.
+
+### 4 · Energy
+**For:** the plant manager · **Refresh:** 5 min · **Best range:** last 7 days
+**Question:** What does one assembly cost in energy?
+
+| Panel | What it shows |
+|---|---|
+| Plant energy | Total kWh in the range |
+| kWh per assembly (all-in) | Plant kWh ÷ assemblies |
+| kWh per extra assembly (marginal) | Slope of hourly kWh on hourly assemblies; only meaningful if R² is high |
+| Lowest hourly load | The quietest hour measured (base load) |
+| R² energy ~ output | How much of the energy is explained by production (0–1) |
+| HVAC compressor share | Share of the plant load used by HVAC |
+| Energy and output per hour | Blue bars = kWh, orange line = assemblies |
+| Energy by shift | Hours, kWh, average kW, assemblies and kWh per assembly per shift |
+| Plant power vs HVAC | 5-minute average power over time |
+
+**In my data:** R² = 0.45. The night shift makes as many assemblies per hour as the day shift at one
+sixth of the power, so energy follows the timetable, not production.
+
+### 5 · Data quality & pipeline health
+**For:** me / IT / maintenance · **Refresh:** 30 s · **Best range:** last 24 h
+**Question:** Can I trust the data right now?
+
+| Panel | What it shows |
+|---|---|
+| Freshness per machine | All 16 servers: connection status and seconds since the last value |
+| Rows ingested per minute | Counters, state events and telemetry arriving; gaps = data lost |
+| Counter resets detected | Every counter restart the hydrator caught, with the value it restarted at |
+| Documentation vs data | Documented vs observed parts/h and cycle time, with deviation % |
+| Machine-reported OEE (raw) | The machines' own OEE; it ramps up again after every restart |
+| Energy counters | The machine's "Today" counter (resets on restart) vs the reset-safe sum |
+| Hours without data | NO_DATA hours per machine in the range |
+| Bad OPC-UA quality | Values that arrived with a bad status code ("No data" = none) |
+
+### 6 · Logistics – do we need 4 AGVs?
+**For:** logistics and plant manager · **Refresh:** 5 min · **Best range:** last 7 days
+**Question:** Is the AGV fleet the right size?
+
+| Panel | What it shows |
+|---|---|
+| AGVs busy on average | Average number of AGVs that are not idle |
+| Average transport lead time | Time from transport order to delivery |
+| Open orders waiting (average / maximum) | Transport orders waiting for a free AGV |
+| Where does each AGV's time go? | Moving, waiting (loading/unloading), charging, fault, idle |
+| Transport orders waiting | Waiting orders over time |
+| Battery level per AGV | Charge over time |
+| Transport lead time | Lead time over time |
+
+**In my data:** 2.0 of 4 busy, 76 s lead time, 0.25 orders waiting on average (max 5). AGV_04 is
+idle 60 % of the time.
+
+### Alerts (and how I avoid alarm fatigue)
 Only two alarms, both **actionable** and **delayed**:
 - `LongFault`: a machine has been in FAULT for more than **3 minutes**. Normal faults clear in 1–3
   min, so short faults do not page anyone. → maintenance.
-- `DataOffline`: an OPC-UA server has been unreachable for more than **2 minutes**. → IT / us.
+- `DataOffline`: an OPC-UA server has been unreachable for more than **2 minutes**. → IT.
 
-Alarms are UNS events (`…/alarm/<name>`, retained) and are shown on the live dashboard. We
+Alarms are UNS events (`…/alarm/<name>`, retained) and are shown on the live dashboard. I
 deliberately do **not** alarm on every fault, every starved state or every threshold.
 
 ---
 
-## 8. What we left out, and what we would do next
+## 8. What I left out, and what I would do next
 
-- **AGV fleet sizing:** status and trips are collected (`findings_report.sql` section 7 has a first
-  look). A simulation of 3 vs 5 AGVs would need queueing analysis on transport orders.
+- **AGV fleet sizing:** dashboard 6 shows that on average only about 2 of the 4 AGVs are busy. To
+  decide on 3 AGVs I would test with 3 or do a queueing analysis of the transport orders.
 - **Predictive maintenance:** tool wear, filter pressure, motor and servo temperatures are stored at
   10 s. Next step: trend them before each FAULT event to find early-warning thresholds.
 - **Per-machine energy:** needs sub-meters; today only allocation is possible.
@@ -250,9 +389,9 @@ config/plant.yaml           asset catalog: servers + node selection rules
 agents/                     gateway.py, condition_agent.py, hydrator.py (one Docker image)
 pipelines/                  redis_bridge.yaml, timescale_sink.yaml (Redpanda Connect)
 db/init/                    01_schema.sql (tables, hypertables, aggregates), 02_analytics.sql
-grafana/                    provisioning + 5 dashboards (generated by tools/build_dashboards.py)
+grafana/                    provisioning + 6 dashboards (generated by tools/build_dashboards.py)
 tools/                      findings_report.sql, browse_nodes.py, build_dashboards.py
-docs/FINDINGS.md            what we learned about Plant_A
+docs/FINDINGS.md            what I learned about Plant_A (final numbers, 34.6 h of data)
 ```
 
 ## 10. Troubleshooting

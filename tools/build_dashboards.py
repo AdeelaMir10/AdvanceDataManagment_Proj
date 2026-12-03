@@ -103,23 +103,37 @@ f, o = stat(decimals=0, thresholds=[{"color": "green", "value": None}, {"color":
 d.add("stat", "Machines in FAULT", """
 SELECT COUNT(*) AS "in fault" FROM current_condition WHERE condition = 'FAULT'
 """, w=4, h=5, x=16, field=f, options=o, newrow=False)
-f, o = stat("s", 0, [{"color": "green", "value": None}, {"color": "orange", "value": 30},
-                      {"color": "red", "value": 120}], "background")
+f, o = stat("s", 0, [{"color": "green", "value": None}, {"color": "orange", "value": 90},
+                      {"color": "red", "value": 180}], "background")
 d.add("stat", "Oldest data (worst machine)", """
 SELECT MAX(seconds_ago) AS "seconds since last value" FROM dq_freshness
 """, w=4, h=5, x=20, field=f, options=o, newrow=False,
-      desc="Green < 30 s. If this turns red, a server or the pipeline is down: see the Data Quality dashboard.")
+      desc="Green < 90 s (quiet machines send a heartbeat every 60 s). If this turns red, a server or the pipeline is down: see the Data Quality dashboard.")
 
-d.add("state-timeline", "Machine condition (derived: why is a machine not producing?)", """
-SELECT ts AS time, machine AS metric, value_num AS value
-FROM state_event
-WHERE class = 'derived' AND metric = 'Condition' AND $__timeFilter(ts)
+d.add("state-timeline", "Machine condition: green producing · blue setup · yellow idle · orange starved · purple blocked · red fault · grey no data", """
+WITH ev AS (
+  SELECT ts, machine, value_num,
+         LEAD(ts) OVER (PARTITION BY machine ORDER BY ts) AS next_ts
+  FROM state_event
+  WHERE class = 'derived' AND metric = 'Condition' AND $__timeFilter(ts))
+SELECT ts AS time, machine AS metric, value_num AS value FROM ev
+UNION ALL
+-- no event for > 90 s (heartbeat is 60 s) = pipeline or laptop was off: draw NO DATA
+SELECT ts + INTERVAL '90 seconds', machine, 0 FROM ev
+WHERE (next_ts IS NULL AND ts + INTERVAL '90 seconds' < now())
+   OR next_ts - ts > INTERVAL '90 seconds'
 ORDER BY 1
 """, h=11, fmt="time_series",
       field={"mappings": CODE_MAPPING, "color": {"mode": "thresholds"},
+             # colour by threshold on the numeric code (0..6): works even where Grafana
+             # ignores the colour of a value mapping
+             "thresholds": {"mode": "absolute", "steps": [
+                 {"color": color, "value": None if i == 0 else i}
+                 for i, (_, color) in enumerate(COND_COLORS)]},
+             "min": 0, "max": 6,
              "custom": {"fillOpacity": 85, "lineWidth": 0, "spanNulls": True}},
       options={"showValue": "never", "mergeValues": True, "rowHeight": 0.85, "alignValue": "left",
-               "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"}},
+               "legend": {"showLegend": False}},
       desc="PRODUCING green · SETUP blue (heating, tool change) · IDLE yellow · STARVED orange "
            "(waiting for material = upstream problem) · BLOCKED purple (output full = downstream "
            "problem) · FAULT red · NO DATA grey.")
@@ -153,21 +167,31 @@ ORDER BY ts DESC LIMIT 100
 """, w=12, h=7, x=12, newrow=False)
 p["gridPos"]["y"] += 4
 
-d.add("timeseries", "Line-side input buffers of the assembly lines", """
+GAP = {"insertNulls": 180000, "spanNulls": False}   # no data for > 3 min = break the line
+for title, pattern, desc in [
+        ("Clips waiting in front of each line", "CLIP",
+         "Plastic clips from InjectionMolding_1 in the line-side buffer (units)."),
+        ("Steel / panel blanks waiting in front of each line", "BLANK",
+         "Metal blanks from the warehouse in the line-side buffer (units). If this hits 0, "
+         "the line becomes STARVED.")]:
+    d.add("timeseries", title, f"""
 SELECT time_bucket('1 minute', ts) AS time,
-       replace(replace(metric, 'Stations.', ''), '.Input.', ' · ') AS metric, AVG(value) AS value
+       split_part(replace(metric, 'Stations.', ''), '.', 1) AS metric, AVG(value) AS value
 FROM telemetry
 WHERE machine = 'MaterialFlow_Controller' AND metric ~ '^Stations\\.AssemblyLine_\\d\\.Input\\.'
-  AND $__timeFilter(ts)
+  AND metric LIKE '%{pattern}%' AND $__timeFilter(ts)
 GROUP BY 1, 2 ORDER BY 1
-""", w=12, h=8, fmt="time_series", desc="Material waiting in front of each line (units).")
+""", w=8, h=8, x=0 if pattern == "CLIP" else 8, fmt="time_series", newrow=(pattern == "CLIP"),
+          desc=desc, field={"min": 0, "custom": dict(GAP)})
 d.add("timeseries", "Assemblies per hour", """
 SELECT bucket AS time, machine AS metric, SUM(produced) AS value
 FROM counter_1h
 WHERE metric = 'Production.PartCounter' AND machine LIKE 'AssemblyLine_%' AND $__timeFilter(bucket)
 GROUP BY 1, 2 ORDER BY 1
-""", w=12, h=8, x=12, fmt="time_series", newrow=False,
-      field={"custom": {"drawStyle": "bars", "fillOpacity": 60, "barAlignment": -1}})
+""", w=8, h=8, x=16, fmt="time_series", newrow=False,
+      field={"custom": {"drawStyle": "bars", "fillOpacity": 60, "barAlignment": -1}},
+      desc="Machine counters. Note: AssemblyLine_2's own counter over-counts by ~50 % compared "
+           "with the MES (see Quality dashboard).")
 d.write("01_shift_leader_live.json")
 
 # =====================================================================
@@ -346,7 +370,7 @@ FROM telemetry
 WHERE machine IN ('PowerMonitor', 'HVAC_System') AND metric IN ('Power.Active_kW', 'Compressor.Power_kW')
   AND $__timeFilter(ts)
 GROUP BY 1 ORDER BY 1
-""", h=8, fmt="time_series", field={"unit": "kwatt"})
+""", h=8, fmt="time_series", field={"unit": "kwatt", "custom": dict(GAP)})
 d.write("04_energy.json")
 
 # =====================================================================
@@ -363,8 +387,8 @@ FROM dq_freshness ORDER BY seconds_ago DESC NULLS FIRST
                   "properties": [{"id": "decimals", "value": 0},
                                  {"id": "custom.cellOptions", "value": {"type": "color-background"}},
                                  {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                                     {"color": "green", "value": None}, {"color": "orange", "value": 30},
-                                     {"color": "red", "value": 120}]}}]}])
+                                     {"color": "green", "value": None}, {"color": "orange", "value": 90},
+                                     {"color": "red", "value": 180}]}}]}])
 d.add("timeseries", "Rows ingested per minute (gaps = data lost)", """
 SELECT time_bucket('1 minute', ts) AS time, 'telemetry' AS metric, COUNT(*)::float8 AS value
 FROM telemetry WHERE $__timeFilter(ts) GROUP BY 1
@@ -373,7 +397,8 @@ SELECT time_bucket('1 minute', ts), 'state events', COUNT(*) FROM state_event WH
 UNION ALL
 SELECT time_bucket('1 minute', ts), 'counters', COUNT(*) FROM counter_sample WHERE $__timeFilter(ts) GROUP BY 1
 ORDER BY 1
-""", w=12, h=10, x=12, newrow=False, fmt="time_series")
+""", w=12, h=10, x=12, newrow=False, fmt="time_series",
+      field={"custom": dict(GAP)})
 d.add("table", "Counter resets detected (restart of a machine or the simulation)", f"""
 SELECT ts AS "Time", machine AS "Machine", metric AS "Counter", new_value AS "Restarted at value"
 FROM dq_counter_resets({TF})
@@ -390,7 +415,7 @@ SELECT time_bucket('1 minute', ts) AS time, machine AS metric, AVG(value) AS val
 FROM telemetry
 WHERE metric = 'Production.OEE_pct' AND $__timeFilter(ts)
 GROUP BY 1, 2 ORDER BY 1
-""", w=12, h=8, fmt="time_series", field={"unit": "percent"},
+""", w=12, h=8, fmt="time_series", field={"unit": "percent", "custom": dict(GAP)},
       desc="If the reported OEE starts near 0 after a restart and climbs slowly, it is a running "
            "average since start-up, not a per-shift KPI.")
 d.add("timeseries", "Energy counters: machine 'Today' vs our reset-safe sum", """
@@ -414,6 +439,80 @@ FROM (SELECT machine, metric, quality FROM telemetry WHERE quality <> 'Good' AND
 GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 50
 """, w=12, h=8, x=12, newrow=False)
 d.write("05_data_quality.json")
+
+# =====================================================================
+# 6. Logistics - do we need 4 AGVs?
+# =====================================================================
+d = Dash("plant-a-logistics", "6 · Logistics – do we need 4 AGVs?",
+         "How busy the AGV fleet is and whether transport orders have to wait.")
+d.text("AGV status codes follow the documented order: 0 IDLE · 1 MOVING · 2 WAITING (loading / "
+       "unloading) · 3 CHARGING · 4 FAULT. An AGV is *busy* when it is not IDLE. **Open orders** = "
+       "transport orders waiting for a free AGV: if this is almost always 0, the fleet is larger "
+       "than needed.", h=3)
+AGV_EV = """WITH ev AS (
+  SELECT split_part(metric, '.', 1) AS agv, value_num AS code, ts,
+         LEAST(LEAD(ts) OVER (PARTITION BY metric ORDER BY ts),
+               ts + INTERVAL '10 minutes', $__timeTo()::timestamptz) AS next_ts
+  FROM state_event
+  WHERE machine = 'AGV_Controller' AND metric ~ '^AGV_\\d+\\.Status$' AND $__timeFilter(ts)),
+d AS (SELECT agv, code, EXTRACT(EPOCH FROM next_ts - ts) AS s FROM ev WHERE next_ts > ts)
+"""
+f, o = stat(decimals=1)
+d.add("stat", "AGVs busy on average (of 4)", AGV_EV + """
+SELECT SUM(s) FILTER (WHERE code <> 0) / NULLIF(SUM(s) / COUNT(DISTINCT agv), 0) AS "busy AGVs" FROM d
+""", w=6, h=5, field=f, options=o,
+      desc="Sum of the busy shares of all AGVs. 2.0 means: on average two AGVs work, two wait.")
+f, o = stat("s", 0)
+d.add("stat", "Average transport lead time", """
+SELECT AVG(value) AS "lead time" FROM telemetry
+WHERE machine = 'MaterialFlow_Controller' AND metric = 'Orders.AvgLeadTime_s' AND $__timeFilter(ts)
+""", w=6, h=5, x=6, field=f, options=o, newrow=False, desc="Documentation: ~75 s.")
+f, o = stat(decimals=2)
+d.add("stat", "Open orders waiting (average)", """
+SELECT AVG(value) AS "avg open" FROM telemetry
+WHERE machine = 'MaterialFlow_Controller' AND metric = 'Orders.Open' AND $__timeFilter(ts)
+""", w=6, h=5, x=12, field=f, options=o, newrow=False)
+f, o = stat(decimals=0)
+d.add("stat", "Open orders waiting (maximum)", """
+SELECT MAX(value) AS "max open" FROM telemetry
+WHERE machine = 'MaterialFlow_Controller' AND metric = 'Orders.Open' AND $__timeFilter(ts)
+""", w=6, h=5, x=18, field=f, options=o, newrow=False)
+d.add("barchart", "Where does each AGV's time go?", AGV_EV + """
+SELECT agv,
+       100 * SUM(s) FILTER (WHERE code = 1) / SUM(s) AS "Moving",
+       100 * SUM(s) FILTER (WHERE code = 2) / SUM(s) AS "Waiting",
+       100 * SUM(s) FILTER (WHERE code = 3) / SUM(s) AS "Charging",
+       100 * SUM(s) FILTER (WHERE code = 4) / SUM(s) AS "Fault",
+       100 * SUM(s) FILTER (WHERE code = 0) / SUM(s) AS "Idle"
+FROM d GROUP BY agv ORDER BY agv
+""", w=12, h=9, field={"unit": "percent", "min": 0, "max": 100},
+      options={"xField": "agv", "orientation": "horizontal", "stacking": "normal",
+               "showValue": "never",
+               "legend": {"showLegend": True, "placement": "bottom", "displayMode": "list"}},
+      overrides=[color_override("Moving", "green"), color_override("Waiting", "blue"),
+                 color_override("Charging", "purple"), color_override("Fault", "red"),
+                 color_override("Idle", "yellow")],
+      desc="If the last AGV is idle most of the time, the fleet could be smaller.")
+d.add("timeseries", "Transport orders waiting for an AGV", """
+SELECT time_bucket('5 minutes', ts) AS time, MAX(value) AS "open orders (max per 5 min)"
+FROM telemetry
+WHERE machine = 'MaterialFlow_Controller' AND metric = 'Orders.Open' AND $__timeFilter(ts)
+GROUP BY 1 ORDER BY 1
+""", w=12, h=9, x=12, newrow=False, fmt="time_series",
+      field={"min": 0, "custom": {"drawStyle": "bars", "fillOpacity": 60, **GAP}})
+d.add("timeseries", "Battery level per AGV", """
+SELECT time_bucket('1 minute', ts) AS time, split_part(metric, '.', 1) AS metric, AVG(value) AS value
+FROM telemetry
+WHERE machine = 'AGV_Controller' AND metric ~ '^AGV_\\d+\\.Battery_pct$' AND $__timeFilter(ts)
+GROUP BY 1, 2 ORDER BY 1
+""", w=12, h=8, fmt="time_series", field={"unit": "percent", "min": 0, "max": 100, "custom": dict(GAP)})
+d.add("timeseries", "Transport lead time (s)", """
+SELECT time_bucket('5 minutes', ts) AS time, AVG(value) AS "avg lead time"
+FROM telemetry
+WHERE machine = 'MaterialFlow_Controller' AND metric = 'Orders.AvgLeadTime_s' AND $__timeFilter(ts)
+GROUP BY 1 ORDER BY 1
+""", w=12, h=8, x=12, newrow=False, fmt="time_series", field={"unit": "s", "custom": dict(GAP)})
+d.write("06_logistics_agv.json")
 
 if __name__ == "__main__":
     print(f"wrote dashboards to {OUT}")

@@ -12,12 +12,14 @@ data products into Redpanda:
 Why deltas here and not in SQL?  Counters reset when a machine or the
 simulation restarts. A naive "max - min" per day then reports garbage
 (negative or huge production). We keep the previous value in Redis (GETSET),
-and treat a negative step or an implausibly large jump as a RESET: delta = 0,
+and treat a negative step or an implausibly large jump (more than 20 for unit
+counters such as parts or trips, more than 300 otherwise) as a RESET: delta = 0,
 reset = true. Raw values are kept too, so the rule can be audited later.
 Because deltas are stored, TimescaleDB continuous aggregates can simply SUM().
 """
 import json
 import os
+import re
 import time
 
 import paho.mqtt.client as mqtt
@@ -30,7 +32,15 @@ log = setup_logging("hydrator")
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 KAFKA = os.getenv("KAFKA_BOOTSTRAP", "redpanda-0:9092")
 DRY_RUN_FILE = os.getenv("DRY_RUN_FILE")          # testing: write JSONL instead of Kafka
-MAX_STEP = float(os.getenv("COUNTER_MAX_STEP", "1000"))
+MAX_STEP = float(os.getenv("COUNTER_MAX_STEP", "300"))
+# Counters that count single parts, cycles or trips grow by 1 per event. Even with
+# 500 ms sampling a real step is a few units, so anything bigger is a reset or a
+# replay after a crash. (Learned the hard way: a disk-full crash on 21 Nov let a
+# +360 jump of AssemblyLine_2's PartCounter through the generic 1000 limit.)
+MAX_STEP_UNIT = float(os.getenv("COUNTER_MAX_STEP_UNIT", "20"))
+UNIT_COUNTER = re.compile(r"(PartCounter|RejectCounter|CycleCount|PartsCompleted|TotalInspected|"
+                          r"TotalFailed|CyclesCompleted|Scrapped|ScrapTotal|TripsCompleted|TotalTrips|"
+                          r"FaultCount|PicksCompleted|PickErrors|CompletedTotal)$")
 
 STATE_CLASSES = {"context", "state", "status", "derived", "alarm"}
 
@@ -123,7 +133,8 @@ class Hydrator:
                 return 0.0, True
             return 0.0, False
         step = value - float(prev)
-        if step < 0 or step > MAX_STEP:
+        limit = MAX_STEP_UNIT if UNIT_COUNTER.search(metric) else MAX_STEP
+        if step < 0 or step > limit:
             self.stats["resets"] += 1
             log.warning("COUNTER RESET %s %s: %s -> %s", machine, metric, prev, value)
             return 0.0, True

@@ -205,7 +205,7 @@
       "id": 4,
       "type": "stat",
       "title": "Oldest data (worst machine)",
-      "description": "Green < 60 s. If this turns red, a server or the pipeline is down: see the Data Quality dashboard.",
+      "description": "Green < 90 s (quiet machines send a heartbeat every 60 s). If this turns red, a server or the pipeline is down: see the Data Quality dashboard.",
       "gridPos": {
         "x": 20,
         "y": 0,
@@ -231,7 +231,7 @@
               },
               {
                 "color": "orange",
-                "value": 60
+                "value": 90
               },
               {
                 "color": "red",
@@ -561,12 +561,12 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Line-side input buffers of the assembly lines",
-      "description": "Material waiting in front of each line (units).",
+      "title": "Clips waiting in front of each line",
+      "description": "Plastic clips from InjectionMolding_1 in the line-side buffer (units).",
       "gridPos": {
         "x": 0,
         "y": 27,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "datasource": {
@@ -574,7 +574,13 @@
         "uid": "timescaledb"
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "insertNulls": 180000,
+            "spanNulls": false
+          }
+        },
         "overrides": []
       },
       "options": {},
@@ -588,19 +594,59 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT time_bucket('1 minute', ts) AS time,\n       replace(replace(metric, 'Stations.', ''), '.Input.', ' \u00b7 ') AS metric, AVG(value) AS value\nFROM telemetry\nWHERE machine = 'MaterialFlow_Controller' AND metric ~ '^Stations\\.AssemblyLine_\\d\\.Input\\.'\n  AND $__timeFilter(ts)\nGROUP BY 1, 2 ORDER BY 1"
+          "rawSql": "SELECT time_bucket('1 minute', ts) AS time,\n       split_part(replace(metric, 'Stations.', ''), '.', 1) AS metric, AVG(value) AS value\nFROM telemetry\nWHERE machine = 'MaterialFlow_Controller' AND metric ~ '^Stations\\.AssemblyLine_\\d\\.Input\\.'\n  AND metric LIKE '%CLIP%' AND $__timeFilter(ts)\nGROUP BY 1, 2 ORDER BY 1"
         }
       ]
     },
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Assemblies per hour",
-      "description": "",
+      "title": "Steel / panel blanks waiting in front of each line",
+      "description": "Metal blanks from the warehouse in the line-side buffer (units). If this hits 0, the line becomes STARVED.",
       "gridPos": {
-        "x": 12,
+        "x": 8,
         "y": 27,
-        "w": 12,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "insertNulls": 180000,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time_bucket('1 minute', ts) AS time,\n       split_part(replace(metric, 'Stations.', ''), '.', 1) AS metric, AVG(value) AS value\nFROM telemetry\nWHERE machine = 'MaterialFlow_Controller' AND metric ~ '^Stations\\.AssemblyLine_\\d\\.Input\\.'\n  AND metric LIKE '%BLANK%' AND $__timeFilter(ts)\nGROUP BY 1, 2 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Assemblies per hour",
+      "description": "Machine counters. Note: AssemblyLine_2's own counter over-counts by ~50 % compared with the MES (see Quality dashboard).",
+      "gridPos": {
+        "x": 16,
+        "y": 27,
+        "w": 8,
         "h": 8
       },
       "datasource": {

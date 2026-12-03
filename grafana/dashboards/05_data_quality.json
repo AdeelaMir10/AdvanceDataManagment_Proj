@@ -59,7 +59,7 @@
                     },
                     {
                       "color": "orange",
-                      "value": 60
+                      "value": 90
                     },
                     {
                       "color": "red",
@@ -103,7 +103,12 @@
         "uid": "timescaledb"
       },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "custom": {
+            "insertNulls": 180000,
+            "spanNulls": false
+          }
+        },
         "overrides": []
       },
       "options": {},
@@ -125,7 +130,7 @@
       "id": 3,
       "type": "table",
       "title": "Counter resets detected (restart of a machine or the simulation)",
-      "description": "A reset is a step backwards or a jump > 1000. The delta of that sample is set to 0, so daily totals are not distorted.",
+      "description": "A reset is a step backwards, a jump > 20 (part, cycle, trip counters) or > 300 (others), or the first value after a reconnect. The delta of that sample is set to 0, so daily totals are not distorted.",
       "gridPos": {
         "x": 0,
         "y": 10,
@@ -208,7 +213,11 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "percent",
+          "custom": {
+            "insertNulls": 180000,
+            "spanNulls": false
+          }
         },
         "overrides": []
       },
@@ -244,7 +253,11 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "kwatth"
+          "unit": "kwatth",
+          "custom": {
+            "insertNulls": 180000,
+            "spanNulls": false
+          }
         },
         "overrides": []
       },

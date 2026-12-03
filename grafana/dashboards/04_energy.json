@@ -31,7 +31,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "Plant_A has **one** power meter. *All-in* = plant kWh \u00f7 assemblies. *Marginal* = slope of a regression of hourly kWh on hourly assemblies (what one extra part costs). *Base load* = the intercept (kW drawn even with zero output). R\u00b2 shows how much of the energy is explained by production at all."
+        "content": "Plant_A has **one** power meter. *All-in* = plant kWh \u00f7 assemblies. *Marginal* = slope of a regression of hourly kWh on hourly assemblies (what one extra part costs). *Lowest hourly load* = the quietest hour measured. R\u00b2 shows how much of the energy is explained by production at all."
       }
     },
     {
@@ -220,7 +220,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Base load (zero output)",
+      "title": "Lowest hourly load",
       "description": "",
       "gridPos": {
         "x": 12,
@@ -274,7 +274,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT base_load_kw AS \"Base load (zero output)\" FROM energy_summary($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
+          "rawSql": "SELECT min_hour_kw AS \"Lowest hourly load\" FROM energy_summary($__timeFrom()::timestamptz, $__timeTo()::timestamptz)"
         }
       ]
     },
@@ -419,10 +419,42 @@
         "defaults": {
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 50
+            "fillOpacity": 70,
+            "insertNulls": 7200000,
+            "spanNulls": false
           }
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plant energy (kWh)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Assemblies"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -436,6 +468,14 @@
               {
                 "id": "custom.drawStyle",
                 "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
               },
               {
                 "id": "custom.lineWidth",
@@ -513,7 +553,11 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "kwatt"
+          "unit": "kwatt",
+          "custom": {
+            "insertNulls": 900000,
+            "spanNulls": false
+          }
         },
         "overrides": []
       },

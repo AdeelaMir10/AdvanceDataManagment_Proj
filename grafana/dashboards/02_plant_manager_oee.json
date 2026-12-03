@@ -332,8 +332,8 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "OEE per hour \u2013 assembly lines (solid = recalculated, dashed = machine)",
-      "description": "",
+      "title": "OEE per hour \u2013 assembly lines (solid = recalculated, dashed = machine; hours with \u2265 30 min data)",
+      "description": "Axis capped at 150 %. The machine-reported OEE (dashed) sometimes jumps far above 100 % right after a restart: one more reason not to trust it.",
       "gridPos": {
         "x": 0,
         "y": 21,
@@ -347,7 +347,13 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
-          "min": 0
+          "min": 0,
+          "max": 150,
+          "custom": {
+            "insertNulls": 7200000,
+            "spanNulls": false,
+            "showPoints": "always"
+          }
         },
         "overrides": [
           {
@@ -381,7 +387,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT hour AS time, machine || ' recalculated' AS metric, 100 * oee AS value\nFROM oee_hourly($__timeFrom()::timestamptz, $__timeTo()::timestamptz) WHERE machine LIKE 'AssemblyLine_%'\nUNION ALL\nSELECT hour, machine || ' machine', 100 * reported_oee\nFROM oee_hourly($__timeFrom()::timestamptz, $__timeTo()::timestamptz) WHERE machine LIKE 'AssemblyLine_%'\nORDER BY 1"
+          "rawSql": "WITH h AS (\n  SELECT g AS hour, o.*\n  FROM generate_series(date_trunc('hour', $__timeFrom()::timestamptz),\n                       LEAST($__timeTo()::timestamptz, now()), INTERVAL '1 hour') AS g,\n       LATERAL oee(g, g + INTERVAL '1 hour') o\n  WHERE o.machine LIKE 'AssemblyLine_%'\n    AND o.planned_h >= 0.5)   -- hours with < 30 min of data give meaningless ratios\nSELECT hour AS time, machine || ' recalculated' AS metric, 100 * oee AS value FROM h\nUNION ALL\nSELECT hour, machine || ' machine', 100 * reported_oee FROM h\nORDER BY 1"
         }
       ]
     },
